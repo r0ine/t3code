@@ -65,6 +65,7 @@ import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
+import { COPILOT_REGISTRY_AGENT_ID, readCopilotUsageLimits } from "./copilotUsageLimits.ts";
 import {
   acpRegistryCurrentModelOptions,
   acpRegistryModelsToDiscover,
@@ -726,6 +727,22 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       return builtIn.length === 0 || (builtIn.length === 1 && builtIn[0]?.slug === "default");
     };
     const clearLearnedModels = learnedModelOptions.clear;
+    // One refresh rebuilds the snapshot several times; GitHub is asked once.
+    const copilotUsageLimits =
+      effectiveConfig.source !== "local" && effectiveConfig.agentId === COPILOT_REGISTRY_AGENT_ID
+        ? Option.some(
+            yield* Effect.cachedWithTTL(
+              readCopilotUsageLimits(processEnvironment).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              ),
+              "1 minute",
+            ),
+          )
+        : Option.none();
+    const withUsageLimits = (provider: ServerProvider) =>
+      Option.isSome(copilotUsageLimits) && provider.enabled && provider.installed
+        ? Effect.map(copilotUsageLimits.value, (usageLimits) => ({ ...provider, usageLimits }))
+        : Effect.succeed(provider);
     const withLiveRuntimeState = Effect.fn("AcpRegistryDriver.withLiveRuntimeState")(function* (
       input: ServerProvider,
     ) {
@@ -760,7 +777,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         return withAcpRegistryLearnedModelOptions(candidate, learned);
       });
       if (Option.isNone(runtimeCoordinator)) {
-        return yield* withAcceptedFallback(provider);
+        return yield* withUsageLimits(yield* withAcceptedFallback(provider));
       }
       const coordinator = runtimeCoordinator.value;
       const withCommands = applyAcpRegistryAvailableCommands(
@@ -774,7 +791,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         ? yield* applyLiveConfiguration(base, liveSnapshot.configuration.value)
         : base;
       return applyAcpRegistryUrlAuthAction(
-        withConfiguration,
+        yield* withUsageLimits(withConfiguration),
         yield* coordinator.getUrlAuthAction(instanceId),
       );
     });
