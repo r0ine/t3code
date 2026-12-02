@@ -69,11 +69,11 @@ export const readCopilotUsageLimits = Effect.fn("AcpRegistry.readCopilotUsageLim
   environment: NodeJS.ProcessEnv,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const result = yield* spawnAndCollect(
+  const ghOutput = yield* spawnAndCollect(
     "gh",
     ChildProcess.make("gh", ["api", "copilot_internal/user"], { env: environment }),
   ).pipe(Effect.timeout("10 seconds"), Effect.option);
-  const limits = Option.flatMap(result, ({ code, stdout }) =>
+  const limits = Option.flatMap(ghOutput, ({ code, stdout }) =>
     code === 0 ? parseCopilotUsageLimits(stdout, checkedAt) : Option.none(),
   );
   return Option.getOrElse(limits, () =>
